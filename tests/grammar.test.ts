@@ -683,6 +683,15 @@ test('the reply is parsed, and a row finds its check even with text appended', (
   expect(reply?.natural).toBeNull()
   expect(parseReply('{"english": true, "fixes": [{"from": "a", "to": "b"}]}')?.fixes[0]?.why).toBe('')
   expect(() => parseReply('sorry, no')).toThrow()
+  expect(() => parseReply('{"english": true, "fixes": [}')).toThrow()
+
+  // A local model that answers twice, glued together: its last answer counts.
+  const twice =
+    '{"language": "English", "fixes": [{"from": "did it", "to": "did it", "why": "no change needed", "kind": "other"}], "natural": null}{"language": "English", "fixes": [], "natural": null}'
+  expect(parseReply(twice)).toEqual({ fixes: [], natural: null, language: 'English' })
+  expect(parseReply('{"english": true, "fixes": [{"from": "teh", "to": "the"}]}\n{"english": true, "fixes": [{"from": "a {b}", "to": "a \\"b\\""}]}')?.fixes[0]?.from).toBe('a {b}')
+  // Prose in braces before the answer, and an object that is not an answer after it, are passed over.
+  expect(parseReply('Sure {here}: {"english": true, "fixes": [{"from": "teh", "to": "the"}]} {"note": 1}')?.fixes[0]?.to).toBe('the')
 
   const all = [
     { id: 2, text: 'fix it', status: 'done' as const, fixes: [] },
@@ -1116,6 +1125,8 @@ test('import helpers: a batch reply by id, and an import merged before the live 
   // A batch of one answered with a lone object, not an array: that object is the one answer.
   expect(parseBatch('{"id": 7, "english": true, "fixes": [{"from": "teh", "to": "the"}]}').get(7)?.fixes.length).toBe(1)
   expect(parseBatch('```json\n{"id": 3, "english": false, "fixes": []}\n```').get(3)).toBeNull()
+  // Two arrays glued together: the last one is the answer.
+  expect(parseBatch('[{"id": 1, "english": true, "fixes": []}][{"id": 1, "english": true, "fixes": [{"from": "teh", "to": "the"}]}]').get(1)?.fixes.length).toBe(1)
 
   // Transcript lines: only prompts you typed or queued, with their text, time and folder.
   const line = (o: object) => JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-10-29T10:00:00.000Z', cwd: '/work/app', ...o })

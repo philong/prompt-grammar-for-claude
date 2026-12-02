@@ -101,6 +101,67 @@ export const system = ({ natural, language = ENGLISH, dialect = 'any', showWhy =
   ].join('\n')
 }
 
+/**
+ * Each complete top-level JSON value in the text that starts with `open`, in order. A model may say more than one, like
+ * an answer and then its own correction, glued together: the first `{` to the last `}` is then no JSON at all.
+ */
+const jsonValues = (text: string, open: '{' | '['): unknown[] => {
+  const close = open === '{' ? '}' : ']'
+  const out: unknown[] = []
+  let depth = 0
+  let start = -1
+  let quoted = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        quoted = false
+      }
+    } else if (ch === '"' && depth > 0) {
+      quoted = true
+    } else if (ch === open) {
+      if (depth++ === 0) {
+        start = i
+      }
+    } else if (ch === close && depth > 0 && --depth === 0) {
+      try {
+        out.push(JSON.parse(text.slice(start, i + 1)))
+      } catch {
+        // Not JSON after all (prose in braces): the next one may be.
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * The last JSON value in the text that starts with `open` and `fits`: a model that answers twice means its last answer.
+ * Without one, the text from the first `open` to its last closing bracket, which throws why it is not JSON.
+ */
+const lastJson = (text: string, open: '{' | '[', fits: (x: unknown) => boolean): unknown => {
+  const found = jsonValues(text, open).filter(fits).at(-1)
+  if (found !== undefined) {
+    return found
+  }
+  const start = text.indexOf(open)
+  const end = text.lastIndexOf(open === '{' ? '}' : ']')
+  if (start < 0 || end < start) {
+    throw new Error('no JSON in the reply')
+  }
+  return JSON.parse(text.slice(start, end + 1)) as unknown
+}
+
+/** An object shaped like a check's answer: its fixes, or that the text is not one to check. */
+const isReply = (x: unknown) => {
+  const r = x as Record<string, unknown> | null
+  return typeof r === 'object' && r !== null && !Array.isArray(r) && (Array.isArray(r.fixes) || r.language === null || r.english === false)
+}
+
 const isFix = (x: unknown): x is GrammarFix => {
   const f = x as Record<string, unknown>
   return typeof f?.from === 'string' && typeof f.to === 'string'
@@ -112,12 +173,7 @@ const isFix = (x: unknown): x is GrammarFix => {
  * that is not the JSON asked for.
  */
 export const parseReply = (text: string, fallback?: string): GrammarReply | null => {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end < start) {
-    throw new Error('no JSON in the reply')
-  }
-  const reply = JSON.parse(text.slice(start, end + 1)) as { language?: unknown; english?: unknown; fixes?: unknown; natural?: unknown }
+  const reply = lastJson(text, '{', isReply) as { language?: unknown; english?: unknown; fixes?: unknown; natural?: unknown }
   // "english" is the shape before 1.7: true or false for English.
   if (reply.language === null || reply.english === false) {
     return null
@@ -169,11 +225,7 @@ export const parseBatch = (text: string, fallback?: string): Map<number, Grammar
   const brace = text.indexOf('{')
   // The first bracket says the shape: `[` an array, `{` one object (whose own arrays come later).
   const lone = brace >= 0 && (open < 0 || brace < open)
-  const [start, end] = lone ? [brace, text.lastIndexOf('}')] : [open, text.lastIndexOf(']')]
-  if (start < 0 || end < start) {
-    throw new Error('no JSON in the reply')
-  }
-  const parsed = JSON.parse(text.slice(start, end + 1)) as unknown
+  const parsed = lone ? lastJson(text, '{', isReply) : lastJson(text, '[', Array.isArray)
   const items = lone ? [parsed] : parsed
   if (!Array.isArray(items)) {
     throw new Error('not a JSON array')
