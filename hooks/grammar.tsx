@@ -525,11 +525,11 @@ const UNAVAILABLE: ReadonlySet<ModelApiError> = new Set<ModelApiError>(['model_n
 type Request = Omit<Parameters<EngineInterface['model']['complete']>[0], 'model'>
 
 /** One call to Sonnet, else the check's own model when Sonnet is not allowed or not available. Why not, when neither answered. */
-const complete = async ($: EngineInterface, s: Settings, request: Request): Promise<{ text: string; model: string } | { refused: string }> => {
+const complete = async ($: EngineInterface, s: Settings, request: Request, allowThinking = false): Promise<{ text: string; model: string } | { refused: string }> => {
   if (s.endpoint !== '') {
     // The endpoint only: nothing goes to Claude's models once one is set.
     const flat = (x: Request['prompt'] | undefined) => (x === undefined ? '' : typeof x === 'string' ? x : x.map(b => b.text).join(''))
-    const r = await endpointComplete($, s.endpoint, s.endpointModel, s.endpointKey, { system: flat(request.system), prompt: flat(request.prompt), maxTokens: request.maxTokens ?? 4096, timeoutMs: request.timeoutMs ?? 120000 })
+    const r = await endpointComplete($, s.endpoint, s.endpointModel, s.endpointKey, { system: flat(request.system), prompt: flat(request.prompt), maxTokens: request.maxTokens ?? 4096, timeoutMs: request.timeoutMs ?? 120000, allowThinking })
     return r.isAnswered ? { text: r.text.trim(), model: modelName(s, 'sonnet') } : { refused: r.reason }
   }
   let refused = ''
@@ -596,7 +596,7 @@ const review = async ($: EngineInterface, s: Settings, words: string) => {
   }
   const summary = summaryOf(h, loaded.ignore, period, now, picked.show ? picked.lang : undefined)
   const request = { system: reviewSystem(picked.lang), prompt: reviewInput(fixes), maxTokens: 8000, effort: 'medium' as const, timeoutMs: 180000 }
-  const r = await complete($, s, request)
+  const r = await complete($, s, request, true)
   if ('refused' in r) {
     return `No review: ${r.refused}`
   }

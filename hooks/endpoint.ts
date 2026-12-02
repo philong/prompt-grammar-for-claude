@@ -3,7 +3,7 @@
 // callers stay as they are.
 import type { EngineInterface } from 'claude-code'
 
-export type EndpointRequest = { system: string; prompt: string; maxTokens: number; timeoutMs: number }
+export type EndpointRequest = { system: string; prompt: string; maxTokens: number; timeoutMs: number; allowThinking?: boolean }
 export type EndpointAnswer = { isAnswered: true; text: string } | { isAnswered: false; reason: string }
 
 /** The chat completions URL: `http://localhost:9931`, `https://openrouter.ai/api/v1` and the full path all work. */
@@ -41,7 +41,7 @@ export const chatBody = (model: string, r: EndpointRequest, q: Quirks = NO_QUIRK
     ...(model === '' ? {} : { model }),
     ...(q.maxTokens ? { max_completion_tokens: r.maxTokens } : { max_tokens: r.maxTokens }),
     ...(q.temperature ? {} : { temperature: 0 }),
-    ...(q.thinking ? {} : { chat_template_kwargs: { enable_thinking: false } }),
+    ...(q.thinking || r.allowThinking ? {} : { chat_template_kwargs: { enable_thinking: false } }),
     stream: false,
     messages: [
       { role: 'system', content: r.system },

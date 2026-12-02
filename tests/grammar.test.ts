@@ -9,7 +9,7 @@ import { ASK_MEMORY, askInput, historyText, importWindow, inLanguage, keepable, 
 import type { Period } from '../hooks/history'
 import type { Entry, History, Kind } from '../hooks/history'
 import { batches, typedText } from '../tools/transcript'
-import { chatAnswer, chatUrl, hostOf } from '../hooks/endpoint'
+import { chatAnswer, chatBody, chatUrl, hostOf } from '../hooks/endpoint'
 
 const FIXES = {
   english: true,
@@ -1493,9 +1493,29 @@ test('endpoint helpers: the URL, the host and the answer', () => {
   expect(chatUrl('https://openrouter.ai/api/v1')).toBe('https://openrouter.ai/api/v1/chat/completions')
   expect(chatUrl('http://h/v1/chat/completions')).toBe('http://h/v1/chat/completions')
   expect(hostOf('https://user:pw@api.example.com/v1')).toBe('https://api.example.com')
+  expect(chatBody('m', { system: 's', prompt: 'p', maxTokens: 100, timeoutMs: 1000 })).toContain('"enable_thinking":false')
+  expect(chatBody('m', { system: 's', prompt: 'p', maxTokens: 100, timeoutMs: 1000, allowThinking: true })).not.toContain('chat_template_kwargs')
   expect(chatAnswer(200, '{"choices":[{"message":{"content":"{}"}}]}')).toMatchObject({ isAnswered: true, text: '{}' })
   expect(chatAnswer(200, '{"choices":[{"message":{"content":""},"finish_reason":"length"}]}')).toMatchObject({ isAnswered: false, reason: 'endpoint: empty answer (cut off at max tokens)' })
   expect(chatAnswer(500, 'oops').isAnswered).toBe(false)
+})
+
+test('with an endpoint set, /grammar review omits chat_template_kwargs while /grammar ask keeps thinking off', { options: LOCAL }, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  haiku(on, 'unused', undefined, {
+    [HISTORY_FILE]: historyText(seeded([['depend from', 'depend on', 'preposition', 25]])),
+  })
+  const calls = endpointServer(on, '1. Use "depend on" instead of "depend from".\n  depend from → depend on')
+
+  const rev = await $.command.run({ command: 'grammar', args: 'review' } as never)
+  expect(rev.text).toContain('Use "depend on"')
+  expect(calls.length).toBe(1)
+  expect('chat_template_kwargs' in (calls[0]?.body ?? {})).toBe(false)
+
+  const asked = await $.command.run({ command: 'grammar', args: 'ask why depend on?' } as never)
+  expect(asked.text).toContain('Use "depend on"')
+  expect(calls.length).toBe(2)
+  expect(calls[1]?.body.chat_template_kwargs).toEqual({ enable_thinking: false })
 })
 
 // Languages other than English.
